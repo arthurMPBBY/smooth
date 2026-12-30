@@ -136,7 +136,8 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
         t.m = Some(30);
         i += n;
     }
-    let before = before.filter(|(_, n)| t.sure || !["am", "in", "en", "por", "ce", "cet", "matin", "soir"].contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0);
+    let before =
+        before.filter(|(_, n)| t.sure || !["am", "in", "en", "por", "ce", "cet", "matin", "soir", "de", "à", "pela"].contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0);
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
@@ -1086,6 +1087,30 @@ mod tests {
             ("pt", "Almoço amanhã ao meio-dia e meia", "Almoço", "2026-12-25", Some(750)),
             ("pt", "Trocar o pneu do carro ao lado", "Trocar o pneu do carro ao lado", "2026-12-24", None),
             ("pt", "Ligar para o Meio-dia Bar", "Ligar para o Meio-dia Bar", "2026-12-24", None),
+        ];
+        let wrong = all.iter().filter_map(|(code, text, title, day, time)| {
+            let e = read(&say(&["en", code]), text, t, t)?;
+            let got = (e.title.as_str(), e.day.key(), e.minutes);
+            (got != (*title, day.to_string(), *time)).then(|| format!("{code}: {text} -> {got:?}"))
+        });
+        assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
+    }
+    #[test]
+    fn parts_of_the_day_and_short_months_in_portuguese() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let all = [
+            ("pt", "Dentista amanhã de manhã às 9", "Dentista", "2026-12-25", Some(540)),
+            ("pt", "Jantar amanhã à noite às 8", "Jantar", "2026-12-25", Some(1200)),
+            ("pt", "Jantar sábado à noite às 8:30", "Jantar", "2026-12-26", Some(1230)),
+            ("pt", "Voo às 3 da madrugada", "Voo", "2026-12-24", Some(180)),
+            ("pt", "Reunião 3h à tarde", "Reunião", "2026-12-24", Some(900)),
+            ("pt", "Cinema amanhã 9h da noite", "Cinema", "2026-12-25", Some(1260)),
+            ("pt", "Festa 31 dez", "Festa", "2026-12-31", None),
+            ("pt", "Dentista 5 de fev às 15h", "Dentista", "2027-02-05", Some(900)),
+            ("pt", "À noite 3 comprimidos", "À noite 3 comprimidos", "2026-12-24", None),
+            ("pt", "De manhã 2 comprimidos", "De manhã 2 comprimidos", "2026-12-24", None),
+            ("pt", "Ler à noite", "Ler à noite", "2026-12-24", None),
+            ("pt", "Trocar 5 dez por 10", "Trocar 5 dez por 10", "2026-12-24", None),
         ];
         let wrong = all.iter().filter_map(|(code, text, title, day, time)| {
             let e = read(&say(&["en", code]), text, t, t)?;
