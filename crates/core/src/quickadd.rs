@@ -156,30 +156,37 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     let said = phrase(say, |w| &w.plain, low, at).unwrap_or(0);
     // The number may belong to it: "a la 1", as "a la 2" is something else.
     let i = at + said - (said > 1 && number(&low[at + said - 1])) as usize;
+    let half = |i: usize| phrase(say, |w| &w.half, low, i);
+    let before_day = |end: usize| {
+        let next = end + phrase(say, |w| &w.joiners, low, end).unwrap_or(0);
+        next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some())
+    };
+    // "at noon", "ao meio-dia", and "na obed", which without a day beside it can also be what the bread is for.
+    let noon = |i: usize| phrase(say, |w| &w.midday, low, i).map(|n| i + n);
+    if let Some(end) = noon(at + said).or_else(|| noon(at)) {
+        let end_half = end + half(end).unwrap_or(0);
+        let minutes = if end_half > end { 12 * 60 + 30 } else { 12 * 60 };
+        return (said > 0 || beside_day || before_day(end_half)).then_some((minutes, end_half - at));
+    }
     let word = without_ending(say, low.get(i)?);
-    let midday = has(say, |w| &w.midday, word);
-    let half = phrase(say, |w| &w.half, low, i + 1).filter(|_| !midday);
+    let half = half(i + 1);
     let mut end = i + 1 + half.unwrap_or(0);
     // "a las 15 horas" counts to twenty-four.
-    let hours = !midday && low.get(end).is_some_and(|w| has(say, |w| &w.hours, w));
+    let hours = low.get(end).is_some_and(|w| has(say, |w| &w.hours, w));
     end += hours as usize;
     end += (said > 0 && low.get(end).is_some_and(|w| has(say, |w| &w.endings, w))) as usize;
     let next = end + phrase(say, |w| &w.joiners, low, end).unwrap_or(0);
-    let before_day = || next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
-    if midday {
-        return (said > 0 || beside_day || before_day()).then_some((12 * 60, end - at));
-    }
     // "at 5 pm" says it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
     let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).is_some();
     let more = |i: usize| low.get(i).is_some_and(|w| has(say, |w| &w.more, w));
     let range = at > 0 && (more(at - 1) || more(at) && number(&low[at - 1]));
-    if said == 0 || !(beside_day || end == low.len() || before_day()) || part || range || more(end) {
+    if said == 0 || !(beside_day || end == low.len() || before_day(end)) || part || range || more(end) {
         return None;
     }
     let digits = word.trim_end_matches('.');
     let h: i64 = digits.parse().ok().filter(|_| number(digits))?;
     let h = match h {
-        5..=11 if beside_day && ends_with(say, |w| &w.tonight, &low[..at]) > 0 || evening(say, low, next) && before_day() => h + 12,
+        5..=11 if beside_day && ends_with(say, |w| &w.tonight, &low[..at]) > 0 || evening(say, low, next) && before_day(end) => h + 12,
         // Nobody means the middle of the night without saying so.
         1..=6 if !word.starts_with('0') && !hours => h + 12,
         _ => h,
@@ -1062,6 +1069,28 @@ mod tests {
             let e = read(&say(&["en", "es"]), text, t, t)?;
             let got = (e.title.as_str(), e.day.days() - t.days(), e.minutes);
             (got != (*title, *ahead, *time)).then(|| format!("{text} -> {got:?}"))
+        });
+        assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
+    }
+    #[test]
+    fn noon_in_more_than_one_word() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let all = [
+            ("nl", "Lunch morgen om twaalf uur", "Lunch", "2026-12-25", Some(720)),
+            ("nl", "Lunch om twaalf uur", "Lunch", "2026-12-24", Some(720)),
+            ("sk", "Stretnutie zajtra na obed", "Stretnutie", "2026-12-25", Some(720)),
+            ("sk", "Kúpiť chlieb na obed", "Kúpiť chlieb na obed", "2026-12-24", None),
+            ("pt", "Almoço ao meio-dia", "Almoço", "2026-12-24", Some(720)),
+            ("pt", "Almoço amanhã ao meio-dia", "Almoço", "2026-12-25", Some(720)),
+            ("pt", "Almoço ao meio-dia no sábado", "Almoço", "2026-12-26", Some(720)),
+            ("pt", "Almoço amanhã ao meio-dia e meia", "Almoço", "2026-12-25", Some(750)),
+            ("pt", "Trocar o pneu do carro ao lado", "Trocar o pneu do carro ao lado", "2026-12-24", None),
+            ("pt", "Ligar para o Meio-dia Bar", "Ligar para o Meio-dia Bar", "2026-12-24", None),
+        ];
+        let wrong = all.iter().filter_map(|(code, text, title, day, time)| {
+            let e = read(&say(&["en", code]), text, t, t)?;
+            let got = (e.title.as_str(), e.day.key(), e.minutes);
+            (got != (*title, day.to_string(), *time)).then(|| format!("{code}: {text} -> {got:?}"))
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }
